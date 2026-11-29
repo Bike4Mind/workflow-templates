@@ -547,7 +547,11 @@ jobs:
               `.mcp.json`, `.claude.json`, `.gitmodules`, `.ripgreprc`, `.gitattributes`,
               `.gitignore`, `CLAUDE.md`, `CLAUDE.local.md` and `AGENTS.md` are denied to
               your write tools outright, so an edit there fails on the spot rather than
-              costing you the fold.
+              costing you the fold. So are the repo-root `.npmrc` and `bunfig.toml`.
+              The review action may have replaced the repo-root config among
+              these with the base branch's copy before you started (the PR's own
+              are kept under `.claude-pr/`), and none of it is ever part of the
+              fold commit.
             - When FOLD_MODE is 'true', end the review body with exactly one line
               `<!-- bot-review-fold: applied=N -->`, where N is the number of
               findings you applied to the working tree (0 when you applied none,
@@ -639,8 +643,9 @@ jobs:
             # holding the push token. Denying Read(.git/**) blocks writes there today
             # as well, but that is harness behaviour rather than a contract.
             # `CLAUDE.md`, `CLAUDE.local.md` and `AGENTS.md` (any depth), `.husky/**`,
-            # `.claude.json`, `.gitmodules` and `.ripgreprc` are fenced because the push
-            # step never stages claude-code-action's restored set (see `Push fold commit`),
+            # `.claude.json`, `.gitmodules`, `.ripgreprc` and the repo-root `.npmrc` and
+            # `bunfig.toml` are fenced because the push step never stages
+            # claude-code-action's restored set (see `Push fold commit`),
             # so an agent edit there would be dropped silently; the instruction files also
             # steer every later agent run on the branch, so they are a human's call.
             # `.claude/**` and `.mcp.json` are fenced for the same "do not rest on the
@@ -756,7 +761,7 @@ jobs:
             # turn, and EnterWorktree writes a worktree. An unknown name costs a
             # startup warning, like MultiEdit. --allowedTools is still the real fence;
             # this only keeps a future widening of it from granting these.
-            --disallowedTools "Edit(/${{ runner.temp }}/**),Edit(//home/runner/work/_*/**),Edit(//home/runner/runners/**),Edit(//home/runner/.bun/**),Edit(//home/runner/.*),Edit(//home/runner/.*/**),${{ env.FOLD_MODE == 'true' && 'Bash,MultiEdit,NotebookEdit,WebFetch,WebSearch,ScheduleWakeup,BashOutput,KillShell,KillBash,TaskOutput,TaskStop,PowerShell,Monitor,REPL,Tmux,Workflow,RemoteTrigger,CronCreate,EnterWorktree,Read(.git/**),Read(//proc/**),Read(//sys/**),Read(/${{ runner.temp }}/claude-workload-identity/**),Edit(.github/**),Edit(.git/**),Edit(.claude/**),Edit(.mcp.json),Edit(.gitattributes),Edit(**/.gitattributes),Edit(.gitignore),Edit(**/.gitignore),Edit(.husky/**),Edit(.claude.json),Edit(.gitmodules),Edit(.ripgreprc),Edit(CLAUDE.md),Edit(**/CLAUDE.md),Edit(CLAUDE.local.md),Edit(**/CLAUDE.local.md),Edit(AGENTS.md),Edit(**/AGENTS.md)' || 'Bash,Write,Edit,MultiEdit,NotebookEdit,WebFetch,WebSearch,ScheduleWakeup,BashOutput,KillShell,KillBash,TaskOutput,TaskStop,PowerShell,Monitor,REPL,Tmux,Workflow,RemoteTrigger,CronCreate,EnterWorktree,Read(.git/**),Read(//proc/**),Read(//sys/**),Read(/${{ runner.temp }}/claude-workload-identity/**)' }}"
+            --disallowedTools "Edit(/${{ runner.temp }}/**),Edit(//home/runner/work/_*/**),Edit(//home/runner/runners/**),Edit(//home/runner/.bun/**),Edit(//home/runner/.*),Edit(//home/runner/.*/**),${{ env.FOLD_MODE == 'true' && 'Bash,MultiEdit,NotebookEdit,WebFetch,WebSearch,ScheduleWakeup,BashOutput,KillShell,KillBash,TaskOutput,TaskStop,PowerShell,Monitor,REPL,Tmux,Workflow,RemoteTrigger,CronCreate,EnterWorktree,Read(.git/**),Read(//proc/**),Read(//sys/**),Read(/${{ runner.temp }}/claude-workload-identity/**),Edit(.github/**),Edit(.git/**),Edit(.claude/**),Edit(.mcp.json),Edit(.gitattributes),Edit(**/.gitattributes),Edit(.gitignore),Edit(**/.gitignore),Edit(.husky/**),Edit(.claude.json),Edit(.gitmodules),Edit(.ripgreprc),Edit(CLAUDE.md),Edit(**/CLAUDE.md),Edit(CLAUDE.local.md),Edit(**/CLAUDE.local.md),Edit(AGENTS.md),Edit(**/AGENTS.md),Edit(.npmrc),Edit(bunfig.toml)' || 'Bash,Write,Edit,MultiEdit,NotebookEdit,WebFetch,WebSearch,ScheduleWakeup,BashOutput,KillShell,KillBash,TaskOutput,TaskStop,PowerShell,Monitor,REPL,Tmux,Workflow,RemoteTrigger,CronCreate,EnterWorktree,Read(.git/**),Read(//proc/**),Read(//sys/**),Read(/${{ runner.temp }}/claude-workload-identity/**)' }}"
             --max-turns ${{ inputs.max_turns }}
 
       - name: Verify a review was actually posted
@@ -947,7 +952,22 @@ jobs:
           # env: git consults `~/.config/git/ignore` by default, with no config entry
           # behind it. A planted one holding `*` would make --exclude-standard hide every
           # file the agent dropped, i.e. silence the warning below rather than the commit.
-          UNTRACKED=$(git -c core.excludesFile=/dev/null ls-files --others --exclude-standard)
+          # claude-code-action's setup overwrites these repo-root paths with the BASE
+          # branch's copy before the agent starts ("Restoring ... from origin/main (PR head
+          # is untrusted)") and leaves the result unstaged, so the working tree can hold a
+          # revert of the PR's own change that the agent never made, and a file the PR head
+          # lacks that the agent never created. Neither listing below may count them.
+          # Must stay in sync with `SENSITIVE_PATHS` in the action's
+          # src/github/operations/restore-config.ts plus the two files of `TOOL_CONFIG` in
+          # its tool-config.ts: the action is referenced by major tag, and `AGENTS.md`
+          # joined the first list after this one was written. The agent's write fence
+          # denies every one of them, so skipping them here drops no edit of the agent's.
+          # `top` anchors each name at the repo root, where the action restores it.
+          # `read -a` splits the one quoted string on spaces; no name holds one, or a glob
+          # character. The guard test pins the string by value.
+          read -r -a RESTORED_BY_ACTION <<< ':(top,exclude).claude :(top,exclude).mcp.json :(top,exclude).claude.json :(top,exclude).gitmodules :(top,exclude).ripgreprc :(top,exclude)CLAUDE.md :(top,exclude)CLAUDE.local.md :(top,exclude)AGENTS.md :(top,exclude).husky :(top,exclude).npmrc :(top,exclude)bunfig.toml'
+
+          UNTRACKED=$(git -c core.excludesFile=/dev/null ls-files --others --exclude-standard -- . "${RESTORED_BY_ACTION[@]}")
           if [ -n "$UNTRACKED" ]; then
             echo "::warning::fold left untracked files behind; they were NOT committed:"
             echo "$UNTRACKED"
@@ -957,14 +977,16 @@ jobs:
           # and not only in a run log nobody opens.
           echo "dropped=$(printf '%s' "$UNTRACKED" | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
 
-          # claude-code-action's setup overwrites these paths with the BASE branch's copy
-          # before the agent starts ("Restoring ... from origin/main (PR head is untrusted)"),
-          # so on a PR that edits any of them the working tree holds a revert the agent never
-          # made. Staging them is how a clean review once pushed a revert of the PR's own
-          # `CLAUDE.md`. Must stay in sync with `SENSITIVE_PATHS` in the action's
-          # src/github/operations/restore-config.ts. The agent's write fence denies every
-          # one of them, so excluding them here drops no edit of the agent's.
-          git add -u -- . ':(top,exclude).claude' ':(top,exclude).mcp.json' ':(top,exclude).claude.json' ':(top,exclude).gitmodules' ':(top,exclude).ripgreprc' ':(top,exclude)CLAUDE.md' ':(top,exclude)CLAUDE.local.md' ':(top,exclude).husky'
+          # Not the restored set: staging it is how a clean review once pushed a revert of
+          # the PR's own `CLAUDE.md`.
+          git add -u -- . "${RESTORED_BY_ACTION[@]}"
+          # For the run log. Everything else tracked is staged by now, so a file that
+          # still differs from the index is one of the names skipped above.
+          NOT_STAGED=$(git diff --name-only)
+          if [ -n "$NOT_STAGED" ]; then
+            echo "fold: not staged, these hold the base branch's copy rather than an edit of the agent's:"
+            echo "$NOT_STAGED"
+          fi
           if git diff --cached --quiet; then
             echo "fold: the agent changed no tracked file; nothing to push"
             emit none

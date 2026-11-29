@@ -1262,8 +1262,9 @@ const ALWAYS_ON_EDIT_FENCES = [
   'Edit(//home/runner/.*/**)',
 ];
 
-/** claude-code-action's `SENSITIVE_PATHS` (src/github/operations/restore-config.ts): what its
- * setup overwrites with the base branch's copy before the agent starts. */
+/** claude-code-action's `SENSITIVE_PATHS` (src/github/operations/restore-config.ts) and the two
+ * files of its `TOOL_CONFIG` (tool-config.ts): what its setup may overwrite with the base
+ * branch's copy before the agent starts. */
 const ACTION_RESTORED_PATHS = [
   '.claude',
   '.mcp.json',
@@ -1272,7 +1273,10 @@ const ACTION_RESTORED_PATHS = [
   '.ripgreprc',
   'CLAUDE.md',
   'CLAUDE.local.md',
+  'AGENTS.md',
   '.husky',
+  '.npmrc',
+  'bunfig.toml',
 ];
 
 /** The runner the `/home/runner/...` fences above are a premise about. */
@@ -1567,11 +1571,14 @@ function runPushStep(src        , fixture             )              {
     const tmp = path.join(root, 'tmp');
     for (const dir of [work, home, bin, tmp]) fs.mkdirSync(dir);
     writeMktempShim(bin);
+    // `core.excludesFile`: git reads `~/.config/git/ignore` with no config entry behind it, and
+    // a developer's own that lists `AGENTS.md` leaves that fixture file out of the base commit.
     const git = (cwd        , ...args          ) =>
-      execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
-        encoding: 'utf8',
-        stdio: 'pipe',
-      });
+      execFileSync(
+        'git',
+        ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'core.excludesFile=/dev/null', ...args],
+        { encoding: 'utf8', stdio: 'pipe' }
+      );
     execFileSync('git', ['init', '-q', '--bare', remote], { stdio: 'pipe' });
     git(work, 'init', '-q', '.');
     // Content DERIVED FROM THE PATH, not a constant. With every file holding the same bytes, a
@@ -1585,7 +1592,7 @@ function runPushStep(src        , fixture             )              {
       const text = [...Array(file.lines ?? 1)].map((_, i) => `${file.path}:${i}`).join('\n') + '\n';
       fs.writeFileSync(abs, file.binary ? Buffer.from([0x1f, 0x8b, 0x00, 0x41]) : text);
     };
-    for (const tracked of PUSH_TRACKED) writeFile({ path: tracked });
+    for (const tracked of [...PUSH_TRACKED, ...(fixture.tracked ?? [])]) writeFile({ path: tracked });
     git(work, 'add', '-A');
     git(work, 'commit', '-q', '-m', 'base');
     git(work, 'push', '-q', remote, `HEAD:refs/heads/${PUSH_HEAD_REF}`);
@@ -1598,6 +1605,7 @@ function runPushStep(src        , fixture             )              {
       git(work, 'reset', '-q', '--hard', 'HEAD~1');
     }
     for (const edit of fixture.edits ?? []) writeFile(edit);
+    for (const gone of fixture.removed ?? []) fs.rmSync(path.join(work, gone), { recursive: true });
     for (const dropped of fixture.untracked ?? []) writeFile({ path: dropped });
 
     // The remote URL, and nothing else about the invocation. `for arg` iterates the argv
@@ -1689,6 +1697,7 @@ function runPushStep(src        , fixture             )              {
       out: `${run.stdout}${run.stderr}`,
       pushed: [...written.matchAll(/^pushed=(\S*)$/gm)].map(m => m[1]),
       reason: [...written.matchAll(/^reason=(.*)$/gm)].pop()?.[1],
+      dropped: [...written.matchAll(/^dropped=(.*)$/gm)].pop()?.[1],
       remoteLog,
       remoteChanged,
       remoteRefs: git(remote, 'for-each-ref', '--format=%(refname)').split('\n').filter(Boolean),
@@ -2138,6 +2147,8 @@ describe('bot-fold write path', { timeout: 180_000 }, () => {
         'Edit(**/CLAUDE.local.md)',
         'Edit(AGENTS.md)',
         'Edit(**/AGENTS.md)',
+        'Edit(.npmrc)',
+        'Edit(bunfig.toml)',
         ...ALWAYS_ON_EDIT_FENCES,
       ].sort()
     );
@@ -3339,8 +3350,33 @@ describe('bot-fold write path', { timeout: 180_000 }, () => {
     // The `:(top,exclude)` pathspecs are claude-code-action's restored set (see the push step):
     // a base-branch copy the action wrote, never an edit of the agent's, so never staged.
     expect(gitCommands(src, /^(add|update-index|stage)$/).map(words => words.map(unquoteWord))).toEqual([
-      ['git', 'add', '-u', '--', '.', ...ACTION_RESTORED_PATHS.map(p => `:(top,exclude)${p}`)],
+      ['git', 'add', '-u', '--', '.', '${RESTORED_BY_ACTION[@]}'],
     ]);
+    // The pathspecs that array holds, by value. One place fills it, so a second one below
+    // cannot empty the list, and two expansions, so the untracked-file report skips the same
+    // names the staging does: a restored file the PR head lacks is not one the agent dropped.
+    const restored = [...commands.matchAll(/^ {10}read -r -a RESTORED_BY_ACTION <<< '([^']*)'$/gm)];
+    expect(restored).toHaveLength(1);
+    expect(restored[0][1].split(' ')).toEqual(ACTION_RESTORED_PATHS.map(p => `:(top,exclude)${p}`));
+    // Three mentions in all: that one, and the two expansions.
+    expect([...commands.matchAll(/RESTORED_BY_ACTION/g)]).toHaveLength(3);
+    expect(
+      gitCommands(src, /^(add|ls-files)$/)
+        .map(words => words.map(unquoteWord))
+        .map(words => words.slice(-3))
+    ).toEqual([
+      ['--', '.', '${RESTORED_BY_ACTION[@]}'],
+      ['--', '.', '${RESTORED_BY_ACTION[@]}'],
+    ]);
+    // Every restored name is fenced from the agent's write tools, as a file or as a directory,
+    // so skipping it at staging can never drop an edit the review made.
+    const foldFences = toolListModes(toolFlagValues(src, 'disallowedTools')[0]).fold;
+    for (const name of ACTION_RESTORED_PATHS) {
+      expect(
+        foldFences.includes(`Edit(${name})`) || foldFences.includes(`Edit(${name}/**)`),
+        `a restored path is not fenced: ${name}`
+      ).toBeTruthy();
+    }
     // That sweep is a denylist of the three subcommands whose NAME says "stage", so it bounds
     // only the spellings it enumerates: `git apply --cached` writes arbitrary content straight
     // into the index and is none of them, and placed between the path guard and the commit it
@@ -3853,6 +3889,63 @@ describe('bot-fold write path', { timeout: 180_000 }, () => {
     expect(nestedInstructions.status).toBe(1);
     expect(nestedInstructions.pushed).toEqual(['blocked']);
     expect(nestedInstructions.remoteLog).toEqual(['base']);
+  });
+
+  it('leaves everything the review action restored out of the commit and out of the dropped-file report', () => {
+    // The three things the restore can do to a path - rewrite it, remove it (on the PR head,
+    // absent on the base branch) and create it (the reverse) - across the whole restored set
+    // and beside a real fix. The fold is the fix and nothing else, and it is NOT refused, which
+    // `.claude/`, `.husky/` and the root dotfiles would otherwise do to it through the path guard.
+    const tracked = ['.claude/settings.json', '.husky/pre-commit', '.mcp.json', '.gitmodules', 'AGENTS.md', 'bunfig.toml'];
+    const beside = runPushStep(src, {
+      applied: '1',
+      tracked,
+      edits: [
+        { path: '.claude/settings.json', lines: 2 },
+        { path: '.husky/pre-commit', lines: 2 },
+        { path: '.mcp.json', lines: 2 },
+        { path: 'CLAUDE.md', lines: 2 },
+        { path: 'bunfig.toml', lines: 2 },
+        { path: 'src/a.ts', lines: 4 },
+      ],
+      removed: ['AGENTS.md', '.gitmodules'],
+      // Not files the agent created, so not ones to report as dropped. The last one is.
+      untracked: ['CLAUDE.local.md', '.claude/commands/new.md', '.husky/pre-push', '.npmrc', 'src/dropped.ts'],
+    });
+    expect(beside.status, beside.out).toBe(0);
+    expect(beside.pushed).toEqual(['true']);
+    expect(beside.remoteChanged).toEqual(['src/a.ts']);
+    expect(beside.dropped).toBe('src/dropped.ts');
+    expect(beside.out).toMatch(/fold: not staged[^\n]*\n(.+\n)*AGENTS\.md\n/);
+
+    // A restored `AGENTS.md` on a clean review is nothing to push, not a refusal.
+    const restoredOnClean = runPushStep(src, { applied: '0', tracked, edits: [{ path: 'AGENTS.md', lines: 2 }] });
+    expect(restoredOnClean.status, restoredOnClean.out).toBe(0);
+    expect(restoredOnClean.pushed).toEqual(['none']);
+    expect(restoredOnClean.remoteLog).toEqual(['base']);
+
+    // Repo-root only, as the restore is: a nested `.npmrc` is still staged, and still refused
+    // by the path guard.
+    const nestedNpmrc = runPushStep(src, {
+      applied: '1',
+      tracked: ['packages/x/.npmrc'],
+      edits: [{ path: 'packages/x/.npmrc', lines: 2 }],
+    });
+    expect(nestedNpmrc.status).toBe(1);
+    expect(nestedNpmrc.pushed).toEqual(['blocked']);
+    expect(nestedNpmrc.remoteLog).toEqual(['base']);
+
+    // The fixture's own discriminating power: with the exclusions gone the same restore is
+    // staged, and the path guard then refuses the fold over a file the agent never touched.
+    const unexcluded = runPushStep(src.replace(/^( {10}git add -u) -- .*$/m, '$1'), {
+      applied: '1',
+      tracked,
+      edits: [
+        { path: 'AGENTS.md', lines: 2 },
+        { path: 'src/a.ts', lines: 4 },
+      ],
+    });
+    expect(unexcluded.pushed).toEqual(['blocked']);
   });
 
   it('reads the fold count off the posted review, fail-closed to 0', () => {
