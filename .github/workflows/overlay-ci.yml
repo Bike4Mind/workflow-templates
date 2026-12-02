@@ -78,7 +78,7 @@ on:
         description: >-
           Run the host's data-holder coverage test with this overlay composed in, so the
           overlay's contributed data-subject classifications are checked against the host's
-          full rule set. Skipped automatically when the host has no such test. Set false to opt out.
+          full rule set. Fails when the host does not have the test. Set false to opt out.
         required: false
         type: boolean
         default: true
@@ -303,12 +303,12 @@ jobs:
         if: ${{ inputs.run_data_subject_coverage }}
         run: |
           set -euo pipefail
-          test_file=server/dataSubject/dataHolderCoverage.test.ts
-          if [ ! -f "apps/client/${test_file}" ]; then
-            echo "::notice::host has no apps/client/${test_file}; skipping data-holder coverage."
-            exit 0
+          test_file=src/dataSubject/dataHolderCoverage.test.ts
+          if [ ! -f "packages/server-utils/${test_file}" ]; then
+            echo "::error::expected packages/server-utils/${test_file} in the host; data-holder coverage cannot run. Set run_data_subject_coverage to false to opt out."
+            exit 1
           fi
-          pnpm --filter @bike4mind/client exec vitest run "${test_file}"
+          pnpm --filter @bike4mind/server-utils exec vitest run "${test_file}"
 
       # The overlay's own package compiling is NOT the same question as the
       # composed workspace compiling. generate-premium-glue.mjs writes generated
