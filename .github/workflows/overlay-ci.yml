@@ -261,6 +261,11 @@ jobs:
       # bypass `include`/`exclude` entirely. Measured on all six overlays at 1105 files:
       # clean, and 1.4s for the largest. A tsc too old for `--noCheck` rejects the flag and
       # fails the step, which is the direction we want it to fail.
+      #
+      # TypeScript 6 no longer ignores the host root's tsconfig.json quietly: with files on
+      # the command line it stops with TS5112 unless `--ignoreConfig` is passed. TypeScript
+      # 5.x doesn't know that flag and rejects it (TS5023), and `host_ref` can still name a
+      # host on 5.x, so the flag is passed only when this tsc lists it.
       - name: Parse every overlay source file
         env:
           OVERLAY_PATH: packages/premium/${{ inputs.overlay_name }}
@@ -278,9 +283,16 @@ jobs:
             echo "::error::no .ts/.tsx files under ${OVERLAY_PATH}/src, so this gate is not gating. Did the overlay layout change?"
             exit 1
           fi
-          echo "parsing ${count} file(s) under ${OVERLAY_PATH}/src"
+          # Read the whole help first: `grep -q` would close the pipe early, and under pipefail
+          # tsc's write error would make a supported flag look unsupported.
+          help_all=$("$tsc" --help --all 2>/dev/null || true)
+          ignore_config=()
+          if [[ "$help_all" == *--ignoreConfig* ]]; then
+            ignore_config=(--ignoreConfig)
+          fi
+          echo "parsing ${count} file(s) under ${OVERLAY_PATH}/src with $("$tsc" -v)"
           find "${OVERLAY_PATH}/src" -type f \( -name '*.ts' -o -name '*.tsx' \) -print0 \
-            | xargs -0 "$tsc" --noCheck --noEmit --skipLibCheck \
+            | xargs -0 "$tsc" "${ignore_config[@]}" --noCheck --noEmit --skipLibCheck \
                 --jsx react-jsx --target esnext --module esnext --moduleResolution bundler
 
       - name: Build core packages
