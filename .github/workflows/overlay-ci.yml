@@ -264,8 +264,9 @@ jobs:
       #
       # TypeScript 6 no longer ignores the host root's tsconfig.json quietly: with files on
       # the command line it stops with TS5112 unless `--ignoreConfig` is passed. TypeScript
-      # 5.x doesn't know that flag and rejects it (TS5023), and `host_ref` can still name a
-      # host on 5.x, so the flag is passed only when this tsc lists it.
+      # 5.x doesn't know that flag and rejects it (TS5023), and a caller's `host_repo` or
+      # `host_ref` can still name a host on 5.x, so the flag is passed only when this tsc
+      # lists it.
       - name: Parse every overlay source file
         env:
           OVERLAY_PATH: packages/premium/${{ inputs.overlay_name }}
@@ -290,7 +291,7 @@ jobs:
           if [[ "$help_all" == *--ignoreConfig* ]]; then
             ignore_config=(--ignoreConfig)
           fi
-          echo "parsing ${count} file(s) under ${OVERLAY_PATH}/src with $("$tsc" -v)"
+          echo "parsing ${count} file(s) under ${OVERLAY_PATH}/src with TypeScript $("$tsc" -v | sed 's/^Version //')${ignore_config[*]:+, passing ${ignore_config[*]}}"
           find "${OVERLAY_PATH}/src" -type f \( -name '*.ts' -o -name '*.tsx' \) -print0 \
             | xargs -0 "$tsc" "${ignore_config[@]}" --noCheck --noEmit --skipLibCheck \
                 --jsx react-jsx --target esnext --module esnext --moduleResolution bundler
