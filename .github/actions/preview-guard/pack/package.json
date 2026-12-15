@@ -1,0 +1,10 @@
+{
+  "name": "preview-guard-pack",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Policy pack run by sst deploy --policy on preview stages.",
+  "main": "index.js",
+  "dependencies": {
+    "@pulumi/policy": "1.20.0"
+  }
+}

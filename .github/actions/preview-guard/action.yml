@@ -1,0 +1,42 @@
+name: Preview guard
+description: >-
+  Prepares the policy pack that `sst deploy --policy` runs on a preview stage.
+  The pack refuses resources that bill while idle (load balancer, NAT, database,
+  secret, key) and background work (crons, alarms, dashboards).
+
+inputs:
+  level:
+    description: advisory (warn and deploy) or mandatory (refuse the deploy).
+    required: true
+
+outputs:
+  pack:
+    description: Directory to pass to `sst deploy --policy`.
+    value: ${{ steps.prepare.outputs.pack }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install the policy pack
+      id: prepare
+      shell: bash
+      env:
+        LEVEL: ${{ inputs.level }}
+        SRC: ${{ github.action_path }}/pack
+      run: |
+        set -euo pipefail
+        case "$LEVEL" in
+          advisory|mandatory) ;;
+          *)
+            echo "::error::preview_guard must be off, advisory or mandatory (got '${LEVEL}')"
+            exit 1
+            ;;
+        esac
+        # Installed outside the checkout so the app's own lockfile and
+        # node_modules are never touched.
+        DEST="${RUNNER_TEMP}/preview-guard-pack"
+        rm -rf "$DEST"
+        mkdir -p "$DEST"
+        cp -R "${SRC}/." "$DEST/"
+        (cd "$DEST" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund)
+        echo "pack=${DEST}" >> "$GITHUB_OUTPUT"
