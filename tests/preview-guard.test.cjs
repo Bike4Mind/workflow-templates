@@ -100,3 +100,40 @@ test('the action refuses an unknown level and installs from the lockfile without
   assert.match(action, /npm ci --omit=dev --ignore-scripts/);
   assert.doesNotMatch(action, /npm install/);
 });
+
+const workflow = fs.readFileSync(path.join(root, '.github/workflows/sst-deploy.yml'), 'utf8');
+const jobBlock = name => {
+  const start = workflow.indexOf(`\n  ${name}:\n`);
+  assert.notEqual(start, -1, name);
+  const next = workflow.slice(start + 1).search(/\n  [a-z][a-z-]*:\n/);
+  return next === -1 ? workflow.slice(start) : workflow.slice(start, start + 1 + next);
+};
+
+test('the guard is off unless a caller asks for it', () => {
+  assert.match(workflow, /\n      preview_guard:\n(?:.*\n){2}        type: string\n        default: 'off'\n/);
+  assert.match(workflow, /\n      preview_guard_allow:\n(?:.*\n){2}        type: string\n        default: ''\n/);
+});
+
+test('only the preview job prepares the guard or passes a policy to sst', () => {
+  for (const name of ['validate', 'deploy-staging', 'deploy-production', 'prod-notify']) {
+    const block = jobBlock(name);
+    assert.doesNotMatch(block, /preview-guard|--policy|PREVIEW_GUARD/, name);
+  }
+  const preview = jobBlock('preview-deploy');
+  assert.match(preview, /- name: Prepare preview guard\n        id: guard\n        if: inputs\.preview_guard != 'off'\n        uses: Bike4Mind\/workflow-templates\/\.github\/actions\/preview-guard@[0-9a-f]{40}\n        with:\n          level: \$\{\{ inputs\.preview_guard \}\}/);
+  assert.match(preview, /GUARD_PACK: \$\{\{ steps\.guard\.outputs\.pack \}\}/);
+  assert.match(preview, /PREVIEW_GUARD_LEVEL: \$\{\{ inputs\.preview_guard \}\}/);
+  assert.match(preview, /PREVIEW_GUARD_ALLOW: \$\{\{ inputs\.preview_guard_allow \}\}/);
+  assert.match(preview, /pnpm sst deploy --stage "\$STAGE" "\$\{policy\[@\]\}"/);
+});
+
+test('with the guard off the deploy command carries no policy flag', () => {
+  const preview = jobBlock('preview-deploy');
+  assert.match(preview, /policy=\(\)\n\s+if \[ -n "\$GUARD_PACK" \]; then\n\s+policy=\(--policy "\$GUARD_PACK"\)\n\s+fi/);
+});
+
+test('the guard is prepared after the PR is known open and before the deploy', () => {
+  const preview = jobBlock('preview-deploy');
+  assert.ok(preview.indexOf('Verify PR is still open') < preview.indexOf('Prepare preview guard'));
+  assert.ok(preview.indexOf('Prepare preview guard') < preview.indexOf('- name: Deploy'));
+});

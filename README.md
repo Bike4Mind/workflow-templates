@@ -120,6 +120,40 @@ PROMOTION_GATE_ENGINE=baseline node --test tests/promotion-gate.test.cjs
 
 The frozen verifier under `tests/fixtures` preserves the pre-extraction behavior for the same adversarial fixtures. Workflow tests separately assert the three immutable action references, input/output wiring, production ordering, legacy skip behavior and guarded failure cleanup. Local equivalence does not replace a live run in a sandbox repository.
 
+## sst-deploy preview guard
+
+`preview_guard` runs a policy pack inside the preview deploy (`sst deploy --policy`), so a pull request cannot give its preview a resource the account should own once. It only ever runs on `pr<N>` stages. Staging and production deploys never see it.
+
+| Value | What happens |
+|---|---|
+| `'off'` (default) | No check. The deploy runs exactly as before |
+| `'advisory'` | Findings are printed and listed in the job summary. The deploy goes ahead |
+| `'mandatory'` | The deploy fails. The refused resource is never created |
+
+What it refuses on a preview:
+
+| Rule | Resource types |
+|---|---|
+| `network` | VPC, NAT gateway, VPC endpoint, Elastic IP, EC2 instance |
+| `load-balancer` | Application, network and classic load balancers |
+| `database` | RDS cluster, instance and proxy, ElastiCache, MemoryDB, DocumentDB, OpenSearch |
+| `secret-or-key` | Secrets Manager secret, KMS key |
+| `web-acl` | WAF web ACL |
+| `background-work` | EventBridge rule with a schedule, Scheduler schedule, alarm, dashboard |
+| `cache-policy` (warns only, at every level) | CloudFront cache policy: free, but each one counts against a small per-account quota |
+
+```yaml
+    with:
+      preview_guard: 'mandatory'
+      # An app that has to keep one of these per preview names its type:
+      # preview_guard_allow: aws:rds/cluster:Cluster aws:secretsmanager/secret:Secret
+```
+
+- Quote the value. An unknown value fails the job instead of switching the check off.
+- A mandatory finding stops the deploy at the refused resource. Resources the same run created before it stay, as after any failed deploy, and the next push or the sweep takes care of them.
+- The app decides what a preview skips. Gate the resource on the stage in `sst.config.ts`; the guard only checks the result.
+- The pack lives in `.github/actions/preview-guard/pack`. Its rules are plain data in `rules.js`, tested by `tests/preview-guard.test.cjs`.
+
 ## sst-preview-sweep
 
 `sst-preview-sweep.yml` is the nightly backstop for `sst-preview-cleanup.yml`. It lists `app/<sst_app>/pr<N>.json` in the SST state bucket and removes stages whose PR is closed, or open and idle past `ttl_hours` (default 72; `0` = closed PRs only). Open PRs inside the TTL and stages with no matching PR in the calling repo are never touched. A candidate whose state object holds no resources (`sst remove` empties the object but never deletes it) is dropped from the bucket without spending a removal slot.
