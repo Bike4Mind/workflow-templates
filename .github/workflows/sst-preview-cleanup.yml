@@ -6,9 +6,11 @@ name: SST Preview Cleanup (reusable)
 # workflow file resolves from the base ref (immune to broken YAML inside the PR).
 #
 # Required org-level vars/secrets:
-#   - vars.B4M_CI_BOT_APP_ID
-#   - secrets.B4M_CI_BOT_PRIVATE_KEY
-# (b4m-ci-bot must have the calling repo added to its installation.)
+#   - vars.NEXUS_BOT_APP_ID
+#   - secrets.NEXUS_BOT_PRIVATE_KEY
+# (that app must be installed on the calling repo. The token minted from it
+# is narrowed to the calling repo's Administration permission, which is what
+# deleting an Environment needs and the workflow token cannot hold.)
 #
 # Required per-consumer:
 #   - GitHub Environment named matching `cleanup_env` input (default
@@ -198,8 +200,9 @@ jobs:
       - uses: actions/create-github-app-token@v3
         id: app-token
         with:
-          app-id: ${{ vars.B4M_CI_BOT_APP_ID }}
-          private-key: ${{ secrets.B4M_CI_BOT_PRIVATE_KEY }}
+          app-id: ${{ vars.NEXUS_BOT_APP_ID }}
+          private-key: ${{ secrets.NEXUS_BOT_PRIVATE_KEY }}
+          permission-administration: write
       - name: Delete GitHub Environment
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}

@@ -16,7 +16,7 @@ name: SST Preview Sweep (reusable)
 # Deployment records are deleted with the workflow token. Deleting a GitHub
 # Environment needs the repository Administration permission, which the
 # workflow token cannot hold, so environments are deleted only when the
-# B4M_CI_BOT_APP_ID variable and B4M_CI_BOT_PRIVATE_KEY secret are set, and
+# NEXUS_BOT_APP_ID variable and NEXUS_BOT_PRIVATE_KEY secret are set, and
 # skipped with a notice otherwise.
 
 on:
@@ -72,7 +72,7 @@ on:
     secrets:
       AWS_ROLE_ARN:
         required: true
-      B4M_CI_BOT_PRIVATE_KEY:
+      NEXUS_BOT_PRIVATE_KEY:
         required: false
 
 env:
@@ -258,10 +258,11 @@ jobs:
           test -z "$REMAINING"
       - uses: actions/create-github-app-token@v3
         id: app-token
-        if: vars.B4M_CI_BOT_APP_ID != ''
+        if: vars.NEXUS_BOT_APP_ID != ''
         with:
-          app-id: ${{ vars.B4M_CI_BOT_APP_ID }}
-          private-key: ${{ secrets.B4M_CI_BOT_PRIVATE_KEY }}
+          app-id: ${{ vars.NEXUS_BOT_APP_ID }}
+          private-key: ${{ secrets.NEXUS_BOT_PRIVATE_KEY }}
+          permission-administration: write
       - name: Delete GitHub Environment
         if: steps.app-token.outcome == 'success'
         env:
@@ -357,14 +358,17 @@ jobs:
           done <<< "$LISTING"
           echo "Closed-PR deployment records: ${DONE} handled (dry_run=${DRY_RUN}), ${LEFT} left for the next sweep." | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Skip environment deletion without the bot app
-        if: vars.B4M_CI_BOT_APP_ID == ''
-        run: echo "::notice::B4M_CI_BOT_APP_ID is not set; closed-PR environments were not deleted."
+        if: vars.NEXUS_BOT_APP_ID == ''
+        run: echo "::notice::NEXUS_BOT_APP_ID is not set; closed-PR environments were not deleted."
       - uses: actions/create-github-app-token@v3
         id: app-token
-        if: vars.B4M_CI_BOT_APP_ID != ''
+        if: vars.NEXUS_BOT_APP_ID != ''
         with:
-          app-id: ${{ vars.B4M_CI_BOT_APP_ID }}
-          private-key: ${{ secrets.B4M_CI_BOT_PRIVATE_KEY }}
+          app-id: ${{ vars.NEXUS_BOT_APP_ID }}
+          private-key: ${{ secrets.NEXUS_BOT_PRIVATE_KEY }}
+          permission-administration: write
+          # Listing environments is an Actions read; deleting one is Administration.
+          permission-actions: read
       - name: Delete environments of closed PRs
         if: steps.app-token.outcome == 'success'
         env:
