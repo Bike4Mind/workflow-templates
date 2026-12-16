@@ -158,7 +158,7 @@ What it refuses on a preview:
 
 `sst-preview-sweep.yml` is the nightly backstop for `sst-preview-cleanup.yml`. It lists `app/<sst_app>/pr<N>.json` in the SST state bucket and removes stages whose PR is closed, or open and idle past `ttl_hours` (default 72; `0` = closed PRs only). Open PRs inside the TTL and stages with no matching PR in the calling repo are never touched. A candidate whose state object holds no resources (`sst remove` empties the object but never deletes it) is dropped from the bucket without spending a removal slot.
 
-A second pass reads GitHub instead of the bucket: it deletes the deployment records of closed PRs (up to `max_record_deletions` per run, default 150) and, when the bot app is configured, their `pr<N>` environments. Deployment records use the workflow token. Environments need the repository Administration permission, which the workflow token cannot hold, so without `B4M_CI_BOT_APP_ID` and `B4M_CI_BOT_PRIVATE_KEY` that step is skipped with a notice.
+A second pass reads GitHub instead of the bucket: it deletes the deployment records of closed PRs (up to `max_record_deletions` per run, default 150) and, when the bot app is configured, their `pr<N>` environments. Deployment records use the workflow token. Environments need the repository Administration permission, which the workflow token cannot hold, so without `NEXUS_BOT_APP_ID` and `NEXUS_BOT_PRIVATE_KEY` that step is skipped with a notice.
 
 It needs the same `preview_cleanup` environment as cleanup, and that environment's role must be able to list the state bucket and read and delete its `app/<sst_app>/pr*.json` objects. Set `aws_region` to the region of the app's stages; the default is `us-east-2`.
 
