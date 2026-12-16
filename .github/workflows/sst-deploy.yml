@@ -106,6 +106,16 @@ on:
         required: false
         type: boolean
         default: true
+      preview_guard:
+        description: Policy check on PR preview deploys. 'off' runs none. 'advisory' warns and 'mandatory' refuses the deploy when a preview would create a resource that bills while idle (VPC, NAT gateway, load balancer, database, secret, key, web ACL) or background work (cron, alarm, dashboard). Needs an SST version with `sst deploy --policy`. Quote the value.
+        required: false
+        type: string
+        default: 'off'
+      preview_guard_allow:
+        description: Space or comma separated Pulumi type tokens the preview guard lets through, e.g. aws:rds/cluster:Cluster. Each one is still listed in the job summary.
+        required: false
+        type: string
+        default: ''
       staging_url:
         description: Public URL of the staging deploy (e.g. https://dev.example.com). When empty, the staging environment URL is omitted.
         required: false
@@ -558,6 +568,12 @@ jobs:
           capture_mongodb_uri: 'false'
         env:
           SEED_APP_NAME: ${{ inputs.sst_app }}
+      - name: Prepare preview guard
+        id: guard
+        if: inputs.preview_guard != 'off'
+        uses: Bike4Mind/workflow-templates/.github/actions/preview-guard@43f886a96c482ad30ae91f9512b645cba421d2d5
+        with:
+          level: ${{ inputs.preview_guard }}
       - name: Pre-deploy
         if: inputs.pre_deploy_command != ''
         env:
@@ -569,7 +585,15 @@ jobs:
         env:
           SST_APP: ${{ inputs.sst_app }}
           STAGE: pr${{ github.event.number }}
-        run: pnpm sst deploy --stage "$STAGE"
+          GUARD_PACK: ${{ steps.guard.outputs.pack }}
+          PREVIEW_GUARD_LEVEL: ${{ inputs.preview_guard }}
+          PREVIEW_GUARD_ALLOW: ${{ inputs.preview_guard_allow }}
+        run: |
+          policy=()
+          if [ -n "$GUARD_PACK" ]; then
+            policy=(--policy "$GUARD_PACK")
+          fi
+          pnpm sst deploy --stage "$STAGE" "${policy[@]}"
       - name: Unlock SST state on failure
         if: failure() || cancelled()
         env:
