@@ -136,17 +136,6 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@v5
 
-      - name: Cache pnpm dependencies
-        uses: actions/cache@v5
-        with:
-          path: |
-            ~/.pnpm-store
-            node_modules
-            */*/node_modules
-          key: ${{ runner.os }}-pnpm-${{ hashFiles('**/pnpm-lock.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-pnpm-
-
       # The host gitignores packages/premium/*, so its committed apps/client/package.json
       # cannot declare this overlay - the open-core repo carries no trace of it. That
       # leaves the overlay hydrated as a workspace member but NOT linked into
@@ -192,9 +181,8 @@ jobs:
             console.log("linked " + name + " into apps/client dependencies");
           '
 
-      # The non-frozen install re-resolves emotion and MUI to the newest csstype while @types/react keeps
-      # the host's locked copy. Two csstype versions disagree on keyword types and break typecheck in host
-      # files, so hold csstype at the version the host lockfile gives @types/react.
+      # The non-frozen install picks up csstype releases newer than the host's lockfile, and they break
+      # typecheck in host files. Hold csstype at the version the host lockfile gives @types/react.
       - name: Hold csstype at the version the host locks for @types/react
         run: |
           set -euo pipefail
@@ -202,23 +190,41 @@ jobs:
             const fs = require("fs");
             const snapshots = fs.readFileSync("pnpm-lock.yaml", "utf8").split(/^snapshots:$/m)[1] ?? "";
             const versions = [...new Set([...snapshots.matchAll(/^  .@types\/react@[^:]+:\n(?:    .*\n)*?      csstype: ([\d.]+)$/gm)].map(m => m[1]))];
-            if (versions.length !== 1) {
-              console.error("::error::@types/react locks csstype at " + (versions.join(", ") || "no version") + ", expected exactly one");
+            if (versions.length === 0) {
+              console.log("::warning::@types/react locks no csstype version, so there is nothing to hold");
+              process.exit(0);
+            }
+            if (versions.length > 1) {
+              console.error("::error::@types/react locks csstype at " + versions.join(", ") + ", expected exactly one");
               process.exit(1);
             }
             const path = "pnpm-workspace.yaml";
             const ws = fs.readFileSync(path, "utf8");
-            if (/^  "?csstype"?:/m.test(ws)) {
-              console.log("host already overrides csstype");
-              process.exit(0);
-            }
             if (!/^overrides:$/m.test(ws)) {
               console.error("::error::" + path + " has no overrides block; the host layout changed");
               process.exit(1);
             }
+            const overrides = ws.split(/^overrides:$/m)[1].split(/^[^\s#]/m)[0];
+            if (/^[ \t]+["\x27]?csstype["\x27]?[ \t]*:/m.test(overrides)) {
+              console.log("host already overrides csstype");
+              process.exit(0);
+            }
             fs.writeFileSync(path, ws.replace(/^overrides:$/m, "overrides:\n  \"csstype\": \"" + versions[0] + "\""));
             console.log("held csstype at " + versions[0]);
           '
+
+      # After the link and hold steps, so the key covers the files they edit and an exact hit is
+      # always a tree installed from the same inputs.
+      - name: Cache pnpm dependencies
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.pnpm-store
+            node_modules
+            */*/node_modules
+          key: ${{ runner.os }}-pnpm-${{ hashFiles('**/pnpm-lock.yaml', 'pnpm-workspace.yaml', 'apps/client/package.json') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-
 
       # --no-frozen-lockfile: the host gitignores its overlays, so its committed
       # lockfile carries no entry for this package. The link step above is a second
